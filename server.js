@@ -8,6 +8,7 @@
  */
 
 const { execSync } = require('child_process');
+const http = require('http');
 const https = require('https');
 const readline = require('readline');
 const fs = require('fs');
@@ -17,7 +18,7 @@ const os = require('os');
 // Server Metadata
 const SERVER_INFO = {
   name: "antigravity-quota",
-  version: "1.1.0"
+  version: "1.2.0"
 };
 
 const MCP_INSTRUCTIONS = `
@@ -36,8 +37,20 @@ const MCP_INSTRUCTIONS = `
      d) Parallel-Chat Warning: Always check parallelActivity.parallelChatsDetected in the finish_quota_tracking output and explicitly inform the user if parallel chats were active at the same time (showing both raw total drop and isolated task consumption).
 `.trim();
 
-const LEARNINGS_FILE = path.join(__dirname, 'quota_learnings.json');
 const BRAIN_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+const CENTRAL_LEARNINGS_FILE = path.join(os.homedir(), '.gemini', 'antigravity', 'quota_learnings.json');
+const LOCAL_LEARNINGS_FILE = path.join(__dirname, 'quota_learnings.json');
+const LEARNINGS_FILE = process.env.ANTIGRAVITY_QUOTA_LEARNINGS_FILE || (() => {
+  try {
+    if (!fs.existsSync(CENTRAL_LEARNINGS_FILE) && fs.existsSync(LOCAL_LEARNINGS_FILE)) {
+      fs.mkdirSync(path.dirname(CENTRAL_LEARNINGS_FILE), { recursive: true });
+      fs.copyFileSync(LOCAL_LEARNINGS_FILE, CENTRAL_LEARNINGS_FILE);
+    }
+    return CENTRAL_LEARNINGS_FILE;
+  } catch {
+    return LOCAL_LEARNINGS_FILE;
+  }
+})();
 
 // Available MCP Tools
 const TOOLS = [
@@ -413,80 +426,150 @@ function scanParallelActivity(startTimeIso, endTimeIso, trackedConversationId) {
   return result;
 }
 
-// --- ConnectRPC Language Server Discovery ---
+// --- ConnectRPC Language Server Discovery (Antigravity v2.34+ Sidecar Env + Legacy Fallback) ---
 
-function discoverLanguageServer() {
-  try {
-    const psCmd = "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'language_server*' } | Select-Object ProcessId, CommandLine | ConvertTo-Json";
-    const psOut = execSync(`powershell -NoProfile -Command "${psCmd}"`, { encoding: 'utf8', timeout: 5000 });
-    let procs;
-    try {
-      procs = JSON.parse(psOut);
-    } catch {
-      return null;
+let cachedSession = null;
+
+function discoverLanguageServerCandidates() {
+  const candidates = [];
+
+  // 1. Official Antigravity v2.34+ Sidecar / Managed Environment Path (0ms, zero subprocesses!)
+  const envAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+  const envCsrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  if (envAddr) {
+    const m = envAddr.match(/:(\d+)\s*$/);
+    if (m) {
+      const port = parseInt(m[1], 10);
+      const preferredScheme = /^https:/i.test(envAddr) ? 'https' : 'http';
+      const altScheme = preferredScheme === 'https' ? 'http' : 'https';
+      if (port > 0) {
+        candidates.push({ scheme: preferredScheme, port, csrf: envCsrf, pid: 'sidecar-env' });
+        candidates.push({ scheme: altScheme, port, csrf: envCsrf, pid: 'sidecar-env' });
+      }
     }
-    if (!Array.isArray(procs)) procs = [procs];
+  }
 
+  if (candidates.length > 0) {
+    return candidates;
+  }
+
+  // 2. Legacy Fallback (< v2.34) with locale-independent 0.0.0.0:0 listener matching
+  try {
+    const psCmd = "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'language_server*' } | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+    const psOut = execSync(`powershell -NoProfile -NonInteractive -Command "${psCmd}"`, { encoding: 'utf8', timeout: 4000, windowsHide: true });
+    const netOut = execSync('netstat.exe -ano -p tcp', { encoding: 'utf8', timeout: 3000, windowsHide: true });
+
+    const portsByPid = new Map();
+    for (const line of netOut.split(/\r?\n/)) {
+      const m = line.match(/^\s*TCP\s+127\.0\.0\.1:(\d+)\s+0\.0\.0\.0:0\s+\S+\s+(\d+)\s*$/i);
+      if (m) {
+        const port = parseInt(m[1], 10);
+        const pid = parseInt(m[2], 10);
+        if (!portsByPid.has(pid)) portsByPid.set(pid, []);
+        portsByPid.get(pid).push(port);
+      }
+    }
+
+    let procs = JSON.parse(psOut);
+    if (!Array.isArray(procs)) procs = [procs];
     for (const p of procs) {
       if (!p || !p.CommandLine) continue;
-      const csrfMatch = p.CommandLine.match(/--csrf_token\s+([^\s"]+)/);
-      if (!csrfMatch) continue;
-      const csrf = csrfMatch[1];
-
-      const netCmd = `Get-NetTCPConnection -OwningProcess ${p.ProcessId} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LocalPort`;
-      const netOut = execSync(`powershell -NoProfile -Command "${netCmd}"`, { encoding: 'utf8', timeout: 5000 });
-      const ports = netOut.split(/\r?\n/).map(x => parseInt(x.trim(), 10)).filter(Boolean);
-
-      if (ports.length > 0) {
-        return { pid: p.ProcessId, csrf, ports };
+      const csrfMatch = String(p.CommandLine).match(/--csrf_token\s+([^\s"]+)/);
+      const csrf = csrfMatch ? csrfMatch[1] : envCsrf;
+      if (!csrf) continue;
+      const ports = portsByPid.get(Number(p.ProcessId)) || [];
+      for (const port of ports) {
+        candidates.push({ scheme: 'http', port, csrf, pid: p.ProcessId });
+        candidates.push({ scheme: 'https', port, csrf, pid: p.ProcessId });
       }
     }
   } catch (err) {
-    // Process discovery failed
+    // Fallback discovery unavailable
   }
-  return null;
+
+  return candidates;
 }
 
-function postRpc(port, csrf, methodPath) {
+function postRpc(sessionOrPort, csrfOrMethodPath, maybeMethodPath) {
+  let scheme = 'https';
+  let port;
+  let csrf;
+  let methodPath;
+
+  if (typeof sessionOrPort === 'object' && sessionOrPort !== null) {
+    scheme = sessionOrPort.scheme || 'http';
+    port = sessionOrPort.port;
+    csrf = sessionOrPort.csrf || '';
+    methodPath = csrfOrMethodPath;
+  } else {
+    port = sessionOrPort;
+    csrf = csrfOrMethodPath || '';
+    methodPath = maybeMethodPath;
+    if (cachedSession && cachedSession.port === port && cachedSession.scheme) {
+      scheme = cachedSession.scheme;
+    }
+  }
+
+  const transport = scheme === 'https' ? https : http;
+  const payload = JSON.stringify({ metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'de' } });
+  const headers = {
+    'Content-Type': 'application/json',
+    'Connect-Protocol-Version': '1',
+    'Content-Length': Buffer.byteLength(payload)
+  };
+  if (csrf) {
+    headers['x-codeium-csrf-token'] = csrf;
+  }
+
   return new Promise((resolve) => {
-    const req = https.request({
+    const opts = {
       hostname: '127.0.0.1',
       port,
       path: methodPath,
       method: 'POST',
-      rejectUnauthorized: false,
-      headers: {
-        'Content-Type': 'application/json',
-        'Connect-Protocol-Version': '1',
-        'x-codeium-csrf-token': csrf
-      },
+      headers,
       timeout: 3000
-    }, (res) => {
+    };
+    if (scheme === 'https') {
+      opts.rejectUnauthorized = false;
+    }
+    const req = transport.request(opts, (res) => {
       let body = '';
       res.on('data', d => body += d);
       res.on('end', () => resolve({ status: res.statusCode, body }));
     });
     req.on('error', (e) => resolve({ error: e.message }));
     req.on('timeout', () => { req.destroy(); resolve({ error: 'timeout' }); });
-    req.write(JSON.stringify({ metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'de' } }));
+    req.write(payload);
     req.end();
   });
 }
 
 async function getConnectedSession() {
-  const info = discoverLanguageServer();
-  if (!info) {
-    throw new Error("Antigravity 2.0 language server process (language_server.exe) not found. Is Antigravity running?");
+  if (cachedSession && Date.now() - cachedSession.ts < 30000) {
+    const check = await postRpc(cachedSession, '/exa.language_server_pb.LanguageServerService/GetUserStatus');
+    if (check.status === 200) {
+      return cachedSession;
+    }
+    cachedSession = null;
   }
 
-  for (const port of info.ports) {
-    const u = await postRpc(port, info.csrf, '/exa.language_server_pb.LanguageServerService/GetUserStatus');
+  const candidates = discoverLanguageServerCandidates();
+  if (candidates.length === 0) {
+    throw new Error(
+      "Antigravity Language Server environment not found (ANTIGRAVITY_LS_ADDRESS is unset). Ensure the 'antigravity-quota/quota_server' Sidecar is enabled in ~/.gemini/config/config.json."
+    );
+  }
+
+  for (const cand of candidates) {
+    const u = await postRpc(cand, '/exa.language_server_pb.LanguageServerService/GetUserStatus');
     if (u.status === 200) {
-      return { port, csrf: info.csrf, pid: info.pid };
+      cachedSession = { ...cand, ts: Date.now() };
+      return cachedSession;
     }
   }
 
-  throw new Error(`Found Antigravity process (PID ${info.pid}), but could not connect to HTTPS ConnectRPC on listening ports [${info.ports.join(', ')}].`);
+  throw new Error(`Could not connect to Antigravity ConnectRPC across ${candidates.length} candidate endpoint(s).`);
 }
 
 function formatPercent(fraction) {
@@ -844,11 +927,15 @@ async function handleMessage(msg) {
   const { id, method, params } = msg;
 
   if (method === "initialize") {
+    const clientProto = params && params.protocolVersion;
+    const negotiatedProto = (clientProto === "2025-03-26" || clientProto === "2024-11-05")
+      ? clientProto
+      : "2025-03-26";
     return {
       jsonrpc: "2.0",
       id,
       result: {
-        protocolVersion: "2024-11-05",
+        protocolVersion: negotiatedProto,
         capabilities: {
           tools: {}
         },
@@ -858,7 +945,7 @@ async function handleMessage(msg) {
     };
   }
 
-  if (method === "notifications/initialized") {
+  if (method && method.startsWith("notifications/")) {
     return null;
   }
 
@@ -919,8 +1006,187 @@ async function handleMessage(msg) {
   };
 }
 
-// Main stdio loop
+// Streamable HTTP MCP 2025-03-26 Server (for official Antigravity v2.34+ Sidecars)
+function startHttpMcpServer(port) {
+  const server = http.createServer(async (req, res) => {
+    const origin = String(req.headers.origin || '').trim();
+    if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, { Allow: 'POST, DELETE, OPTIONS' });
+      res.end();
+      return;
+    }
+
+    const reqPath = (req.url || '/').split('?')[0];
+
+    if (req.method === 'GET') {
+      if (reqPath === '/health') {
+        const payload = JSON.stringify({
+          status: 'ok',
+          name: SERVER_INFO.name,
+          version: SERVER_INFO.version,
+          lsEnvConfigured: Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN)
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(payload) });
+        res.end(payload);
+        return;
+      }
+      res.writeHead(405, { Allow: 'POST, DELETE, OPTIONS' });
+      res.end();
+      return;
+    }
+
+    if (req.method === 'DELETE') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method !== 'POST' || (reqPath !== '/' && !reqPath.startsWith('/mcp'))) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+
+    let rawBody = '';
+    req.on('data', chunk => {
+      rawBody += chunk;
+      if (rawBody.length > 2 * 1024 * 1024) req.destroy();
+    });
+    req.on('end', async () => {
+      const sessionHdr = req.headers['mcp-session-id'];
+      const extraHeaders = sessionHdr ? { 'Mcp-Session-Id': sessionHdr } : {};
+      let parsed;
+      try {
+        parsed = JSON.parse(rawBody || '{}');
+      } catch (err) {
+        const errPayload = JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32700, message: `Parse error: ${err.message}` }
+        });
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders });
+        res.end(errPayload);
+        return;
+      }
+
+      if (Array.isArray(parsed)) {
+        const responses = [];
+        for (const item of parsed) {
+          if (item && typeof item === 'object') {
+            const r = await handleMessage(item);
+            if (r !== null && Object.prototype.hasOwnProperty.call(item, 'id')) {
+              responses.push(r);
+            }
+          }
+        }
+        if (responses.length === 0) {
+          res.writeHead(202, extraHeaders);
+          res.end();
+          return;
+        }
+        const out = JSON.stringify(responses);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(out), ...extraHeaders });
+        res.end(out);
+        return;
+      }
+
+      if (!parsed || typeof parsed !== 'object') {
+        res.writeHead(400, extraHeaders);
+        res.end();
+        return;
+      }
+
+      if (!Object.prototype.hasOwnProperty.call(parsed, 'id')) {
+        await handleMessage(parsed);
+        res.writeHead(202, extraHeaders);
+        res.end();
+        return;
+      }
+
+      const response = await handleMessage(parsed);
+      if (response === null) {
+        res.writeHead(202, extraHeaders);
+        res.end();
+        return;
+      }
+
+      const out = JSON.stringify(response);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(out), ...extraHeaders });
+      res.end(out);
+    });
+  });
+
+  server.on('error', err => {
+    if (err && err.code === 'EADDRINUSE') {
+      process.exit(0);
+    }
+    process.exit(1);
+  });
+
+  server.listen(port, '127.0.0.1');
+}
+
+function forwardToLocalSidecar(reqObj, port = 3842) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(reqObj);
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/mcp',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload)
+        },
+        timeout: 8000
+      },
+      res => {
+        let body = '';
+        res.on('data', d => (body += d));
+        res.on('end', () => {
+          if (res.statusCode === 202) return resolve(null);
+          if (res.statusCode === 200) {
+            try {
+              return resolve(JSON.parse(body));
+            } catch (e) {
+              return reject(e);
+            }
+          }
+          reject(new Error(`Sidecar HTTP ${res.statusCode}`));
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('Sidecar timeout'));
+    });
+    req.write(payload);
+    req.end();
+  });
+}
+
+// Main stdio / HTTP entrypoint
 function main() {
+  let httpPort = Number(process.env.ANTIGRAVITY_QUOTA_HTTP_PORT || 0);
+  const idx = process.argv.indexOf('--http-port');
+  if (idx !== -1 && process.argv[idx + 1]) {
+    httpPort = Number(process.argv[idx + 1]) || 0;
+  }
+
+  if (httpPort > 0) {
+    startHttpMcpServer(httpPort);
+    return;
+  }
+
+  const hasDirectLsEnv = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS);
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
@@ -932,7 +1198,16 @@ function main() {
     if (!trimmed) return;
     try {
       const parsed = JSON.parse(trimmed);
-      const response = await handleMessage(parsed);
+      let response;
+      if (!hasDirectLsEnv && parsed && parsed.method === 'tools/call') {
+        try {
+          response = await forwardToLocalSidecar(parsed, 3842);
+        } catch {
+          response = await handleMessage(parsed);
+        }
+      } else {
+        response = await handleMessage(parsed);
+      }
       if (response !== null) {
         process.stdout.write(JSON.stringify(response) + "\n");
       }

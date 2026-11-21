@@ -80,25 +80,35 @@ When `finish_quota_tracking` runs, it returns a detailed breakdown:
 
 ---
 
-## 🚀 Setup & Installation
+## 🚀 Setup & Installation (Antigravity v2.34+)
 
-### 1. Register the MCP Server (`~/.gemini/config/mcp_config.json`)
+### 1. Install Plugin & Enable the Managed Sidecar
+Copy or clone this repository into `~/.gemini/config/plugins/antigravity-quota` and enable both the plugin and its managed `quota_server` Sidecar in `~/.gemini/config/config.json` (which automatically passes live `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN` across restarts):
+
+```json
+{
+  "plugins": {
+    "antigravity-quota": { "enabled": true }
+  },
+  "sidecars": {
+    "antigravity-quota/quota_server": { "enabled": true }
+  }
+}
+```
+
+### 2. Register the Streamable HTTP MCP Server (`~/.gemini/config/mcp_config.json`)
 
 ```json
 {
   "mcpServers": {
     "antigravity-quota": {
-      "command": "node",
-      "args": [
-        "D:/Projekte/AGY-MCP/antigravity-quota/server.js"
-      ]
+      "url": "http://127.0.0.1:3842/mcp"
     }
   }
 }
 ```
 
-### 2. Enable the Plugin & `/quota` Skill
-Copy or link this repository into `~/.gemini/config/plugins/antigravity-quota` so Antigravity automatically loads `plugin.json`, `skills/quota/SKILL.md`, and `rules/AGENTS.md`.
+*(Classic `stdio` mode via `node server.js` remains supported whenever `ANTIGRAVITY_LS_ADDRESS` is present in the environment.)*
 
 ---
 

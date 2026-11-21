@@ -1,6 +1,6 @@
 {
   "name": "antigravity-quota",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Antigravity 2.0 Live Quota & Self-Learning Estimator MCP Server — /quota command, 5h & 7d limits, and parallel-chat noise detection",
   "main": "server.js",
   "bin": {

@@ -1,0 +1,11 @@
+{
+  "display_name": "Antigravity Quota MCP Daemon",
+  "description": "Local Streamable HTTP MCP daemon (127.0.0.1:3842/mcp) receiving live Antigravity Language Server credentials.",
+  "command": "node",
+  "args": [
+    "../../server.js",
+    "--http-port",
+    "3842"
+  ],
+  "restart_policy": "always"
+}
