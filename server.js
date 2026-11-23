@@ -18,8 +18,196 @@ const os = require('os');
 // Server Metadata
 const SERVER_INFO = {
   name: "antigravity-quota",
-  version: "1.2.0"
+  version: "1.3.0"
 };
+
+const QUOTA_APP_URI = "ui://quota/dashboard.html";
+
+const QUOTA_DASHBOARD_HTML = `<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Quota Monitor</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 14px;
+    background: var(--color-background-primary, #1A1B26);
+    color: var(--color-text-primary, #C0CAF5);
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    font-size: 13px;
+  }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .sub { font-size: 11px; color: var(--color-text-secondary, #787C99); margin-top: 2px; }
+  .btn {
+    border: 1px solid var(--color-border-primary, #3B4261);
+    background: var(--color-background-secondary, #24283B);
+    color: var(--color-text-primary, #C0CAF5);
+    border-radius: 7px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+  }
+  .btn:hover { border-color: #7AA2F7; }
+  .group {
+    background: var(--color-background-secondary, #24283B);
+    border: 1px solid var(--color-border-primary, #2F3549);
+    border-radius: 9px; padding: 11px 12px; margin-bottom: 10px;
+  }
+  .ghead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .gtitle { font-weight: 600; font-size: 13px; }
+  .bucket { margin-top: 8px; }
+  .brow { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .track { width: 100%; height: 8px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .fill { height: 100%; border-radius: 99px; transition: width .25s ease; }
+  .ok { background: #9ECE6A; }
+  .warn { background: #E0AF68; }
+  .crit { background: #F7768E; }
+  .muted { color: var(--color-text-secondary, #787C99); font-size: 11px; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+  .pill { background: rgba(122,162,247,.14); color: #7AA2F7; padding: 3px 8px; border-radius: 99px; font-size: 11px; }
+  .models-table { margin-top: 10px; }
+  .mrow { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 12px; }
+  .mrow:last-child { border-bottom: none; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>Antigravity Quota Monitor</h1>
+      <div class="sub" id="meta">Lade Live-Quota (0 LLM-Tokens)...</div>
+    </div>
+    <div style="display:flex;gap:6px;">
+      <button class="btn" id="btnModels">Modelle</button>
+      <button class="btn" id="btnRefresh">Aktualisieren</button>
+    </div>
+  </div>
+  <div id="groups"></div>
+  <div id="calib"></div>
+  <div id="models" class="group models-table" style="display:none;"></div>
+<script>
+(function () {
+  let nextId = 2;
+  const pending = new Map();
+  let receivedResult = false;
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  function applyVars(vars) {
+    if (!vars || typeof vars !== 'object') return;
+    for (const [k, v] of Object.entries(vars)) {
+      if (v) document.documentElement.style.setProperty(k, String(v));
+    }
+  }
+
+  function rpcRequest(method, params) {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+      setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error('Timeout')); } }, 15000);
+    });
+  }
+
+  function callTool(name, args) {
+    return rpcRequest('tools/call', { name, arguments: args || {} }).then(res => {
+      if (res && res.structuredContent) return res.structuredContent;
+      const txt = res && res.content && res.content[0] && res.content[0].text;
+      return txt ? JSON.parse(txt) : res;
+    });
+  }
+
+  function barClass(frac) {
+    if (frac <= 0.2) return 'crit';
+    if (frac <= 0.45) return 'warn';
+    return 'ok';
+  }
+
+  function renderSummary(data) {
+    if (!data) return;
+    const groups = data.groups || [];
+    document.getElementById('meta').textContent = 'Live via ConnectRPC · 0 LLM-Tokens · Update ' + new Date().toLocaleTimeString('de-DE');
+    document.getElementById('groups').innerHTML = groups.map(g => {
+      const bucketsHtml = (g.buckets || []).map(b => {
+        const pct = Math.max(0, Math.min(100, Math.round((b.remainingFraction ?? 0) * 100)));
+        return '<div class="bucket"><div class="brow"><span>' + esc(b.displayName || b.window || b.bucketId) + '</span>' +
+          '<span><strong>' + esc(b.remainingPercent) + '</strong> <span class="muted">(' + esc(b.timeRemaining || '') + ')</span></span></div>' +
+          '<div class="track"><div class="fill ' + barClass(b.remainingFraction ?? 0) + '" style="width:' + pct + '%"></div></div></div>';
+      }).join('');
+      return '<div class="group"><div class="ghead"><span class="gtitle">' + esc(g.groupName) + '</span>' +
+        '<span class="muted">' + esc(g.description || '') + '</span></div>' + bucketsHtml + '</div>';
+    }).join('');
+
+    const cs = data.calibrationStats || {};
+    document.getElementById('calib').innerHTML = '<div class="group"><div class="ghead"><span class="gtitle">Kalibrierung & Aktivitaet</span></div>' +
+      '<div class="stats">' +
+      '<span class="pill">Samples: ' + esc(cs.totalCompletedTasks || 0) + '</span>' +
+      '<span class="pill">Faktor: ' + esc(cs.recommendedMultiplier ?? 1) + 'x</span>' +
+      '<span class="pill">Laufend: ' + esc(data.activeTrackingsCount || 0) + '</span>' +
+      '</div></div>';
+  }
+
+  function showModels() {
+    const el = document.getElementById('models');
+    el.style.display = 'block';
+    el.innerHTML = '<div class="muted">Lade Modell-Quotas...</div>';
+    callTool('get_antigravity_model_quotas', {}).then(res => {
+      const ms = (res && res.models) || [];
+      el.innerHTML = '<div class="ghead"><span class="gtitle">Einzelne Modelle (' + esc(ms.length) + ')</span></div>' +
+        ms.map(m => '<div class="mrow"><span>' + esc(m.label || m.modelId) + '</span>' +
+          '<span>' + (m.quota ? esc(m.quota.remainingPercent) + ' <span class="muted">(' + esc(m.quota.timeRemaining) + ')</span>' : '<span class="muted">n/a</span>') + '</span></div>'
+        ).join('');
+    }).catch(err => {
+      el.innerHTML = '<div class="muted">Fehler: ' + esc(err.message) + '</div>';
+    });
+  }
+
+  window.addEventListener('message', ev => {
+    const msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.id && pending.has(msg.id)) {
+      const h = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) h.reject(new Error(msg.error.message || 'RPC error'));
+      else h.resolve(msg.result);
+      return;
+    }
+    if (msg.method === 'ui/notifications/host-context-changed' && msg.params && msg.params.styles) {
+      applyVars(msg.params.styles.variables);
+    }
+    if (msg.method === 'ui/notifications/tool-result' && msg.params) {
+      receivedResult = true;
+      const p = msg.params;
+      if (p.structuredContent) renderSummary(p.structuredContent);
+      else if (p.content && p.content[0] && p.content[0].text) {
+        try { renderSummary(JSON.parse(p.content[0].text)); } catch {}
+      }
+    }
+  });
+
+  document.getElementById('btnRefresh').onclick = () => {
+    callTool('get_antigravity_quota_summary', {}).then(renderSummary).catch(() => {});
+  };
+  document.getElementById('btnModels').onclick = showModels;
+
+  window.parent.postMessage({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'ui/initialize',
+    params: { appInfo: { name: 'Quota Monitor', version: '1.3.0' }, appCapabilities: {}, protocolVersion: '2025-11-21' }
+  }, '*');
+  pending.set(1, {
+    resolve: res => {
+      if (res && res.hostContext && res.hostContext.styles) applyVars(res.hostContext.styles.variables);
+      window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
+      setTimeout(() => {
+        if (!receivedResult) callTool('get_antigravity_quota_summary', {}).then(renderSummary).catch(() => {});
+      }, 650);
+    },
+    reject: () => {}
+  });
+})();
+</script>
+</body>
+</html>`;
 
 const MCP_INSTRUCTIONS = `
 # Antigravity Quota & Self-Learning Protocol (antigravity-quota)
@@ -66,6 +254,15 @@ const TOOLS = [
         }
       },
       required: []
+    },
+    _meta: {
+      ui: { resourceUri: QUOTA_APP_URI },
+      "com.google.antigravity/ui": {
+        entrypoints: [
+          { type: "aux_pane", title: "Quota Monitor" },
+          { type: "global", title: "Quota Monitor" }
+        ]
+      }
     }
   },
   {
@@ -937,7 +1134,8 @@ async function handleMessage(msg) {
       result: {
         protocolVersion: negotiatedProto,
         capabilities: {
-          tools: {}
+          tools: {},
+          resources: {}
         },
         serverInfo: SERVER_INFO,
         instructions: MCP_INSTRUCTIONS
@@ -951,6 +1149,48 @@ async function handleMessage(msg) {
 
   if (method === "ping") {
     return { jsonrpc: "2.0", id, result: {} };
+  }
+
+  if (method === "resources/list") {
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        resources: [
+          {
+            uri: QUOTA_APP_URI,
+            name: "Quota Monitor",
+            description: "Interactive Antigravity 2.0 5h & 7d Quota Monitor Dashboard",
+            mimeType: "text/html;profile=mcp-app"
+          }
+        ]
+      }
+    };
+  }
+
+  if (method === "resources/read") {
+    const uri = params && params.uri;
+    if (uri === QUOTA_APP_URI) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          contents: [
+            {
+              uri: QUOTA_APP_URI,
+              mimeType: "text/html;profile=mcp-app",
+              text: QUOTA_DASHBOARD_HTML,
+              _meta: { ui: { prefersBorder: false } }
+            }
+          ]
+        }
+      };
+    }
+    return {
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32602, message: `Resource not found: ${uri}` }
+    };
   }
 
   if (method === "tools/list") {
@@ -967,17 +1207,21 @@ async function handleMessage(msg) {
     const { name, arguments: args } = params || {};
     try {
       const data = await handleToolCall(name, args || {});
+      const result = {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(data, null, 2)
+          }
+        ]
+      };
+      if (data && typeof data === "object") {
+        result.structuredContent = data;
+      }
       return {
         jsonrpc: "2.0",
         id,
-        result: {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(data, null, 2)
-            }
-          ]
-        }
+        result
       };
     } catch (err) {
       return {
