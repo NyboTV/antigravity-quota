@@ -18,7 +18,7 @@ const os = require('os');
 // Server Metadata
 const SERVER_INFO = {
   name: "antigravity-quota",
-  version: "1.3.0"
+  version: "2.0.0"
 };
 
 const QUOTA_APP_URI = "ui://quota/dashboard.html";
@@ -32,63 +32,79 @@ const QUOTA_DASHBOARD_HTML = `<!doctype html>
 <style>
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 14px;
+    margin: 0; padding: 12px;
     background: var(--color-background-primary, #1A1B26);
     color: var(--color-text-primary, #C0CAF5);
     font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
-    font-size: 13px;
+    font-size: 12.5px;
   }
-  .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
   h1 { margin: 0; font-size: 15px; font-weight: 600; }
   .sub { font-size: 11px; color: var(--color-text-secondary, #787C99); margin-top: 2px; }
+  .btn-group { display: flex; gap: 5px; flex-wrap: wrap; }
   .btn {
     border: 1px solid var(--color-border-primary, #3B4261);
     background: var(--color-background-secondary, #24283B);
     color: var(--color-text-primary, #C0CAF5);
-    border-radius: 7px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+    border-radius: 6px; padding: 5px 9px; font-size: 11.5px; cursor: pointer;
   }
   .btn:hover { border-color: #7AA2F7; }
+  .btn-sm { padding: 3px 8px; font-size: 11px; }
+  .btn.active { border-color: #7AA2F7; background: rgba(122,162,247,.16); color: #7AA2F7; }
   .group {
     background: var(--color-background-secondary, #24283B);
     border: 1px solid var(--color-border-primary, #2F3549);
-    border-radius: 9px; padding: 11px 12px; margin-bottom: 10px;
+    border-radius: 9px; padding: 10px 12px; margin-bottom: 10px;
   }
-  .ghead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .ghead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
   .gtitle { font-weight: 600; font-size: 13px; }
-  .bucket { margin-top: 8px; }
+  .bucket { margin-top: 7px; }
   .brow { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
-  .track { width: 100%; height: 8px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .track { width: 100%; height: 7px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
   .fill { height: 100%; border-radius: 99px; transition: width .25s ease; }
   .ok { background: #9ECE6A; }
   .warn { background: #E0AF68; }
   .crit { background: #F7768E; }
   .muted { color: var(--color-text-secondary, #787C99); font-size: 11px; }
-  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
-  .pill { background: rgba(122,162,247,.14); color: #7AA2F7; padding: 3px 8px; border-radius: 99px; font-size: 11px; }
-  .models-table { margin-top: 10px; }
-  .mrow { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 12px; }
+  .stats { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 7px; }
+  .pill { background: rgba(122,162,247,.14); color: #7AA2F7; padding: 2px 8px; border-radius: 99px; font-size: 11px; }
+  .pill.claude { background: rgba(187,154,247,.16); color: #BB9AF7; }
+  .pill.ok { background: rgba(158,206,106,.16); color: #9ECE6A; }
+  .chart-box { margin-top: 8px; background: rgba(0,0,0,.18); border: 1px solid rgba(255,255,255,.06); border-radius: 7px; padding: 8px; }
+  .chart-svg { width: 100%; height: auto; display: block; }
+  .legend { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 6px; font-size: 11px; color: var(--color-text-secondary, #787C99); }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  .mrow { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 11.5px; gap: 8px; }
   .mrow:last-child { border-bottom: none; }
 </style>
 </head>
 <body>
   <div class="top">
     <div>
-      <h1>Antigravity Quota Monitor</h1>
-      <div class="sub" id="meta">Lade Live-Quota (0 LLM-Tokens)...</div>
+      <h1>Quota Monitor <span class="pill">v2.0</span></h1>
+      <div class="sub" id="meta">Lade Live-Quota & Verlauf (0 LLM-Tokens)...</div>
     </div>
-    <div style="display:flex;gap:6px;">
-      <button class="btn" id="btnModels">Modelle</button>
-      <button class="btn" id="btnRefresh">Aktualisieren</button>
+    <div class="btn-group">
+      <button class="btn btn-sm active" id="provGemini">Gemini</button>
+      <button class="btn btn-sm" id="provClaude">Claude</button>
+      <button class="btn btn-sm" id="btnModels">Modelle</button>
+      <button class="btn btn-sm" id="btnRefresh">Aktualisieren</button>
     </div>
   </div>
   <div id="groups"></div>
+  <div id="historyCard" class="group"></div>
+  <div id="models" class="group" style="display:none;"></div>
   <div id="calib"></div>
-  <div id="models" class="group models-table" style="display:none;"></div>
 <script>
 (function () {
   let nextId = 2;
   const pending = new Map();
   let receivedResult = false;
+  let lastSummary = null;
+  let lastHistory = null;
+  let provider = 'gemini';
+  let activeTab = '10m';
+
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
   function applyVars(vars) {
@@ -121,10 +137,69 @@ const QUOTA_DASHBOARD_HTML = `<!doctype html>
     return 'ok';
   }
 
-  function renderSummary(data) {
+  function buildBarSvg(items, cfg) {
+    const W = 600, H = 168, padL = 34, padR = 10, padT = 14, padB = 24;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const rawMax = Math.max(1, ...items.map(it => Math.max(it.v1 || 0, it.v2 || 0)));
+    const maxV = rawMax <= 5 ? 5 : (rawMax <= 10 ? 10 : (rawMax <= 25 ? 25 : (rawMax <= 50 ? 50 : 100)));
+    const n = Math.max(1, items.length);
+    const step = plotW / n;
+
+    let svg = '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+    for (let gi = 0; gi <= 2; gi++) {
+      const y = padT + plotH * (gi / 2);
+      const val = Math.round(maxV * (1 - gi / 2));
+      svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="rgba(255,255,255,0.08)" stroke-width="1" />';
+      svg += '<text x="' + (padL - 5) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" fill="#787C99" font-size="9.5">' + val + '%</text>';
+    }
+
+    const labelEvery = n > 30 ? 6 : (n > 14 ? 4 : 1);
+    items.forEach((it, idx) => {
+      const cx = padL + idx * step;
+      if (cfg.compare) {
+        const bw = Math.max(6, Math.min(22, step * 0.34));
+        const gap = 3;
+        const x2 = cx + step * 0.5 - bw - gap * 0.5;
+        const x1 = cx + step * 0.5 + gap * 0.5;
+        const h2 = Math.max(it.v2 > 0 ? 2 : 0, (Math.min(maxV, it.v2 || 0) / maxV) * plotH);
+        const h1 = Math.max(it.v1 > 0 ? 2 : 0, (Math.min(maxV, it.v1 || 0) / maxV) * plotH);
+        svg += '<rect x="' + x2.toFixed(1) + '" y="' + (padT + plotH - h2).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h2.toFixed(1) + '" rx="2" fill="rgba(120,124,153,0.35)" stroke="#787C99" stroke-width="1"><title>' + esc(it.tipPrev || (it.label + ' Vorwoche: ' + it.v2 + '%')) + '</title></rect>';
+        svg += '<rect x="' + x1.toFixed(1) + '" y="' + (padT + plotH - h1).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h1.toFixed(1) + '" rx="2" fill="' + cfg.color + '"><title>' + esc(it.tipCur || (it.label + ' Aktuell: ' + it.v1 + '%')) + '</title></rect>';
+      } else {
+        const bw = Math.max(2, step * 0.72);
+        const bx = cx + (step - bw) / 2;
+        const h1 = Math.max(it.v1 > 0 ? 2 : 0, (Math.min(maxV, it.v1 || 0) / maxV) * plotH);
+        svg += '<rect x="' + bx.toFixed(1) + '" y="' + (padT + plotH - h1).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h1.toFixed(1) + '" rx="1.5" fill="' + cfg.color + '" opacity="' + (it.v1 > 0 ? '0.92' : '0.2') + '"><title>' + esc(it.tip || (it.label + ': ' + it.v1 + '%')) + '</title></rect>';
+      }
+      if (idx % labelEvery === 0 || idx === n - 1) {
+        svg += '<text x="' + (cx + step / 2).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#787C99" font-size="9.5">' + esc(it.label) + '</text>';
+      }
+    });
+    svg += '</svg>';
+    return svg;
+  }
+
+  function renderAll() {
+    renderSummaryOnly();
+    renderHistoryCard();
+  }
+
+  function renderSummaryOnly() {
+    const data = lastSummary;
     if (!data) return;
     const groups = data.groups || [];
-    document.getElementById('meta').textContent = 'Live via ConnectRPC · 0 LLM-Tokens · Update ' + new Date().toLocaleTimeString('de-DE');
+    const h = lastHistory || {};
+    const br = h.burnRate || {};
+    const colorCls = provider === 'claude' ? 'claude' : '';
+    const rate5h = provider === 'claude' ? br.claude5hPerHour : br.gemini5hPerHour;
+    const eta5h = provider === 'claude' ? br.claude5hEtaHours : br.gemini5hEtaHours;
+    const rateDay = provider === 'claude' ? br.claudeWeeklyPerDay : br.geminiWeeklyPerDay;
+
+    document.getElementById('meta').textContent =
+      'Live · ' + (h.sampleCount || 0) + ' Messpunkte (10-Min-Takt)' +
+      (h.trackingSince ? (' seit ' + new Date(h.trackingSince).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) : '') +
+      ' · ' + new Date().toLocaleTimeString('de-DE');
+
     document.getElementById('groups').innerHTML = groups.map(g => {
       const bucketsHtml = (g.buckets || []).map(b => {
         const pct = Math.max(0, Math.min(100, Math.round((b.remainingFraction ?? 0) * 100)));
@@ -134,19 +209,106 @@ const QUOTA_DASHBOARD_HTML = `<!doctype html>
       }).join('');
       return '<div class="group"><div class="ghead"><span class="gtitle">' + esc(g.groupName) + '</span>' +
         '<span class="muted">' + esc(g.description || '') + '</span></div>' + bucketsHtml + '</div>';
-    }).join('');
+    }).join('') +
+    '<div class="group"><div class="ghead"><span class="gtitle">Prognose & Burn-Rate (' + (provider === 'claude' ? 'Claude' : 'Gemini') + ')</span></div>' +
+    '<div class="stats">' +
+    '<span class="pill ' + colorCls + '">5h-Tempo: ' + (rate5h !== undefined && rate5h !== null ? esc(rate5h) + '% / Std' : '0% / Std') + '</span>' +
+    '<span class="pill ' + colorCls + '">5h-Restzeit: ' + (eta5h ? ('~' + esc(eta5h) + ' Std') : 'stabil') + '</span>' +
+    '<span class="pill ' + colorCls + '">Tagesschnitt (Woche): ' + (rateDay !== undefined && rateDay !== null ? esc(rateDay) + '% / Tag' : '0% / Tag') + '</span>' +
+    '</div></div>';
 
     const cs = data.calibrationStats || {};
-    document.getElementById('calib').innerHTML = '<div class="group"><div class="ghead"><span class="gtitle">Kalibrierung & Aktivitaet</span></div>' +
+    const tasks = h.recentTasks || [];
+    let calibHtml = '<div class="group"><div class="ghead"><span class="gtitle">Kalibrierung & Letzte Tasks</span></div>' +
       '<div class="stats">' +
       '<span class="pill">Samples: ' + esc(cs.totalCompletedTasks || 0) + '</span>' +
-      '<span class="pill">Faktor: ' + esc(cs.recommendedMultiplier ?? 1) + 'x</span>' +
+      '<span class="pill">Faktor: ' + esc(cs.globalCalibrationMultiplier ?? 1) + 'x</span>' +
       '<span class="pill">Laufend: ' + esc(data.activeTrackingsCount || 0) + '</span>' +
-      '</div></div>';
+      '</div>';
+    if (tasks.length) {
+      calibHtml += '<div style="margin-top:8px;">' + tasks.map(t => (
+        '<div class="mrow"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(t.taskDescription || t.taskCategory || 'Task') + '</span>' +
+        '<span class="muted" style="flex-shrink:0;">5h: ' + esc(t.isolated5hUsedPercent ?? t.raw5hUsedPercent ?? '?') + '% · W: ' + esc(t.isolatedWeeklyUsedPercent ?? t.rawWeeklyUsedPercent ?? '?') + '%</span></div>'
+      )).join('') + '</div>';
+    }
+    calibHtml += '</div>';
+    document.getElementById('calib').innerHTML = calibHtml;
+  }
+
+  function renderHistoryCard() {
+    const el = document.getElementById('historyCard');
+    const h = lastHistory;
+    if (!h) {
+      el.innerHTML = '<div class="ghead"><span class="gtitle">Verlauf & Statistik</span></div><div class="muted">Lade Verlaufsdaten...</div>';
+      return;
+    }
+
+    const isClaude = provider === 'claude';
+    const color = isClaude ? '#BB9AF7' : '#7AA2F7';
+    let tabsHtml = '<div class="btn-group">' +
+      '<button class="btn btn-sm ' + (activeTab === '10m' ? 'active' : '') + '" data-tab="10m">10 Min (6h)</button>' +
+      '<button class="btn btn-sm ' + (activeTab === '15m' ? 'active' : '') + '" data-tab="15m">15 Min (12h)</button>' +
+      '<button class="btn btn-sm ' + (activeTab === 'week' ? 'active' : '') + '" data-tab="week">Woche vs. Vorwoche</button>' +
+      '<button class="btn btn-sm ' + (activeTab === 'month' ? 'active' : '') + '" data-tab="month">Monat (30d)</button>' +
+      '</div>';
+
+    let chartHtml = '';
+    let statsLine = '';
+    if (activeTab === '10m' || activeTab === '15m') {
+      const slots = activeTab === '10m' ? (h.slots10m || []) : (h.slots15m || []);
+      const items = slots.map(s => {
+        const val = isClaude ? (s.claudeUsed || 0) : (s.geminiUsed || 0);
+        const rem = isClaude ? s.claudeRem5h : s.geminiRem5h;
+        return { label: s.label, v1: val, tip: s.label + ': +' + val + '% verbraucht' + (rem != null ? (' (Rest: ' + rem + '%)') : '') };
+      });
+      const total = Number(items.reduce((a, b) => a + b.v1, 0).toFixed(1));
+      const peak = Number(Math.max(0, ...items.map(x => x.v1)).toFixed(1));
+      chartHtml = buildBarSvg(items, { color, compare: false });
+      statsLine = 'Verbrauch 5h-Kontingent im Fenster: <strong>' + total + '%</strong> · Peak pro Slot: <strong>' + peak + '%</strong>';
+    } else if (activeTab === 'week') {
+      const wc = h.weekCompare || [];
+      const items = wc.map(d => {
+        const v1 = isClaude ? (d.currentClaude || 0) : (d.currentGemini || 0);
+        const v2 = isClaude ? (d.prevClaude || 0) : (d.prevGemini || 0);
+        return { label: d.day, v1, v2, tipCur: d.day + ' Diese Woche: ' + v1 + '%', tipPrev: d.day + ' Vorwoche: ' + v2 + '%' };
+      });
+      const wt = h.weekTotals || {};
+      const curTot = isClaude ? (wt.currentWeekClaudeTotal || 0) : (wt.currentWeekGeminiTotal || 0);
+      const prevTot = isClaude ? (wt.prevWeekClaudeTotal || 0) : (wt.prevWeekGeminiTotal || 0);
+      chartHtml = buildBarSvg(items, { color, compare: true }) +
+        '<div class="legend"><span><span class="sw" style="background:' + color + ';"></span>Diese Woche</span>' +
+        '<span><span class="sw" style="background:rgba(120,124,153,0.45);border:1px solid #787C99;"></span>Vorwoche</span></div>';
+      statsLine = 'Wochen-Kontingent: Diese Woche <strong>' + curTot + '%</strong> vs. Vorwoche <strong>' + prevTot + '%</strong>';
+    } else {
+      const md = h.month30d || [];
+      const items = md.map(d => {
+        const val = isClaude ? (d.claudeUsed || 0) : (d.geminiUsed || 0);
+        return { label: d.label, v1: val, tip: d.date + ': ' + val + '% (Wochen-Kontingent)' };
+      });
+      const mt = h.monthTotals || {};
+      const avg = isClaude ? (mt.avgDailyClaude || 0) : (mt.avgDailyGemini || 0);
+      const peak = isClaude ? (mt.peakDayClaude || 0) : (mt.peakDayGemini || 0);
+      const peakDate = isClaude ? (mt.peakDateClaude || '-') : (mt.peakDateGemini || '-');
+      chartHtml = buildBarSvg(items, { color, compare: false });
+      statsLine = '30-Tage-Schnitt: <strong>' + avg + '% / Tag</strong> · Peak: <strong>' + peak + '%</strong> (' + esc(peakDate) + ')';
+    }
+
+    const warmupNote = (h.sampleCount || 0) < 2
+      ? '<div class="muted" style="margin-top:6px;">Aufzeichnung gerade gestartet — Sidecar speichert automatisch alle 10 Min einen neuen Messpunkt.</div>'
+      : '';
+
+    el.innerHTML = '<div class="ghead"><span class="gtitle">Verbrauch & Statistik (' + (isClaude ? 'Claude' : 'Gemini') + ')</span>' + tabsHtml + '</div>' +
+      '<div class="chart-box">' + chartHtml + '</div>' +
+      '<div class="muted" style="margin-top:7px;">' + statsLine + '</div>' + warmupNote;
+
+    el.querySelectorAll('[data-tab]').forEach(btn => {
+      btn.onclick = () => { activeTab = btn.getAttribute('data-tab'); renderHistoryCard(); };
+    });
   }
 
   function showModels() {
     const el = document.getElementById('models');
+    if (el.style.display === 'block') { el.style.display = 'none'; return; }
     el.style.display = 'block';
     el.innerHTML = '<div class="muted">Lade Modell-Quotas...</div>';
     callTool('get_antigravity_model_quotas', {}).then(res => {
@@ -158,6 +320,13 @@ const QUOTA_DASHBOARD_HTML = `<!doctype html>
     }).catch(err => {
       el.innerHTML = '<div class="muted">Fehler: ' + esc(err.message) + '</div>';
     });
+  }
+
+  function loadBoth() {
+    Promise.all([
+      callTool('get_antigravity_quota_summary', {}).then(r => { lastSummary = r; }),
+      callTool('get_quota_history', {}).then(r => { lastHistory = r; }).catch(() => {})
+    ]).then(renderAll).catch(() => {});
   }
 
   window.addEventListener('message', ev => {
@@ -176,31 +345,50 @@ const QUOTA_DASHBOARD_HTML = `<!doctype html>
     if (msg.method === 'ui/notifications/tool-result' && msg.params) {
       receivedResult = true;
       const p = msg.params;
-      if (p.structuredContent) renderSummary(p.structuredContent);
-      else if (p.content && p.content[0] && p.content[0].text) {
-        try { renderSummary(JSON.parse(p.content[0].text)); } catch {}
+      let payload = p.structuredContent;
+      if (!payload && p.content && p.content[0] && p.content[0].text) {
+        try { payload = JSON.parse(p.content[0].text); } catch {}
+      }
+      if (payload) {
+        if (payload.groups) {
+          lastSummary = payload;
+          callTool('get_quota_history', {}).then(r => { lastHistory = r; renderAll(); }).catch(renderAll);
+        } else if (payload.slots10m) {
+          lastHistory = payload;
+          renderAll();
+        }
       }
     }
   });
 
-  document.getElementById('btnRefresh').onclick = () => {
-    callTool('get_antigravity_quota_summary', {}).then(renderSummary).catch(() => {});
+  document.getElementById('provGemini').onclick = () => {
+    provider = 'gemini';
+    document.getElementById('provGemini').classList.add('active');
+    document.getElementById('provClaude').classList.remove('active');
+    renderAll();
   };
+  document.getElementById('provClaude').onclick = () => {
+    provider = 'claude';
+    document.getElementById('provClaude').classList.add('active');
+    document.getElementById('provGemini').classList.remove('active');
+    renderAll();
+  };
+  document.getElementById('btnRefresh').onclick = loadBoth;
   document.getElementById('btnModels').onclick = showModels;
 
   window.parent.postMessage({
     jsonrpc: '2.0',
     id: 1,
     method: 'ui/initialize',
-    params: { appInfo: { name: 'Quota Monitor', version: '1.3.0' }, appCapabilities: {}, protocolVersion: '2025-11-21' }
+    params: { appInfo: { name: 'Quota Monitor', version: '2.0.0' }, appCapabilities: {}, protocolVersion: '2025-11-21' }
   }, '*');
   pending.set(1, {
     resolve: res => {
       if (res && res.hostContext && res.hostContext.styles) applyVars(res.hostContext.styles.variables);
       window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
       setTimeout(() => {
-        if (!receivedResult) callTool('get_antigravity_quota_summary', {}).then(renderSummary).catch(() => {});
-      }, 650);
+        if (!receivedResult) loadBoth();
+      }, 450);
     },
     reject: () => {}
   });
@@ -225,6 +413,7 @@ const MCP_INSTRUCTIONS = `
      d) Parallel-Chat Warning: Always check parallelActivity.parallelChatsDetected in the finish_quota_tracking output and explicitly inform the user if parallel chats were active at the same time (showing both raw total drop and isolated task consumption).
 `.trim();
 
+const HISTORY_FILE = process.env.ANTIGRAVITY_QUOTA_HISTORY_FILE || path.join(os.homedir(), '.gemini', 'antigravity', 'quota_history.jsonl');
 const BRAIN_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
 const CENTRAL_LEARNINGS_FILE = path.join(os.homedir(), '.gemini', 'antigravity', 'quota_learnings.json');
 const LOCAL_LEARNINGS_FILE = path.join(__dirname, 'quota_learnings.json');
@@ -363,6 +552,15 @@ const TOOLS = [
           description: "Maximum number of recent history entries to return (default: 15)."
         }
       },
+      required: []
+    }
+  },
+  {
+    name: "get_quota_history",
+    description: "Returns aggregated 10-minute, 15-minute, current vs. previous week, and 30-day quota consumption analytics plus burn-rate ETA from the background 10-min history collector.",
+    inputSchema: {
+      type: "object",
+      properties: {},
       required: []
     }
   }
@@ -810,6 +1008,122 @@ function extractFlatBuckets(groups) {
   return map;
 }
 
+// --- Persistent 10-Minute Quota History & Analytics ---
+let lastHistorySample = null;
+let lastHistoryPruneAt = 0;
+
+function loadHistorySamples() {
+  if (!fs.existsSync(HISTORY_FILE)) return [];
+  try {
+    const lines = fs.readFileSync(HISTORY_FILE, 'utf8').split('\n');
+    const out = [];
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t) continue;
+      try {
+        const obj = JSON.parse(t);
+        if (obj && typeof obj.ts === 'number') out.push(obj);
+      } catch {}
+    }
+    out.sort((a, b) => a.ts - b.ts);
+    if (out.length > 0) lastHistorySample = out[out.length - 1];
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function appendHistorySnapshot(groups, force = false) {
+  try {
+    if (!lastHistorySample && fs.existsSync(HISTORY_FILE)) {
+      loadHistorySamples();
+    }
+    const flat = extractFlatBuckets(groups);
+    const now = Date.now();
+    const rec = {
+      ts: now,
+      t: new Date(now).toISOString(),
+      g5: flat['gemini-5h'] ? flat['gemini-5h'].remainingPercent : null,
+      gw: flat['gemini-weekly'] ? flat['gemini-weekly'].remainingPercent : null,
+      c5: flat['3p-5h'] ? flat['3p-5h'].remainingPercent : null,
+      cw: flat['3p-weekly'] ? flat['3p-weekly'].remainingPercent : null,
+      g5r: flat['gemini-5h']?.resetTime || null,
+      gwr: flat['gemini-weekly']?.resetTime || null,
+      c5r: flat['3p-5h']?.resetTime || null,
+      cwr: flat['3p-weekly']?.resetTime || null
+    };
+
+    const prev = lastHistorySample;
+    const ageMs = prev ? (now - prev.ts) : Infinity;
+    const maxDiff = prev
+      ? Math.max(
+          Math.abs((prev.g5 ?? 0) - (rec.g5 ?? 0)),
+          Math.abs((prev.gw ?? 0) - (rec.gw ?? 0)),
+          Math.abs((prev.c5 ?? 0) - (rec.c5 ?? 0)),
+          Math.abs((prev.cw ?? 0) - (rec.cw ?? 0))
+        )
+      : 100;
+
+    if (!force && prev && ageMs < 510000 && !(ageMs >= 120000 && maxDiff >= 0.5)) {
+      return false;
+    }
+
+    fs.mkdirSync(path.dirname(HISTORY_FILE), { recursive: true });
+    fs.appendFileSync(HISTORY_FILE, JSON.stringify(rec) + '\n', 'utf8');
+    lastHistorySample = rec;
+
+    if (now - lastHistoryPruneAt > 86400000) {
+      lastHistoryPruneAt = now;
+      const cutoff = now - 90 * 86400000;
+      const all = loadHistorySamples();
+      const kept = all.filter(s => s.ts >= cutoff);
+      if (kept.length < all.length) {
+        fs.writeFileSync(HISTORY_FILE, kept.map(s => JSON.stringify(s)).join('\n') + (kept.length ? '\n' : ''), 'utf8');
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function sampleHistoryQuietly(force = true) {
+  try {
+    const session = await getConnectedSession();
+    const res = await postRpc(session.port, session.csrf, '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary');
+    if (res.status !== 200) return false;
+    const raw = JSON.parse(res.body);
+    const groups = raw?.response?.groups || [];
+    return appendHistorySnapshot(groups, force);
+  } catch {
+    return false;
+  }
+}
+
+function calcResetSafeDelta(prevVal, curVal, prevReset, curReset) {
+  if (prevVal === null || prevVal === undefined || curVal === null || curVal === undefined) return 0;
+  let d = 0;
+  if (!prevReset || !curReset || prevReset === curReset) {
+    d = prevVal > curVal ? (prevVal - curVal) : 0;
+  } else {
+    d = curVal < 100 ? (100 - curVal) : 0;
+  }
+  return Math.min(100, Math.max(0, Number(d.toFixed(2))));
+}
+
+function localDateKey(ms) {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function hhmm(ms) {
+  const d = new Date(ms);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
 // --- Tool Implementations ---
 
 async function toolGetQuotaSummary(args = {}) {
@@ -821,6 +1135,7 @@ async function toolGetQuotaSummary(args = {}) {
 
   const raw = JSON.parse(res.body);
   const groups = raw?.response?.groups || [];
+  appendHistorySnapshot(groups, false);
 
   const summary = groups.map(g => {
     const buckets = (g.buckets || []).map(b => ({
@@ -1096,6 +1411,167 @@ async function toolGetQuotaLearnings(args = {}) {
   };
 }
 
+async function toolGetQuotaHistory() {
+  let samples = loadHistorySamples();
+  if (samples.length === 0) {
+    await sampleHistoryQuietly(true);
+    samples = loadHistorySamples();
+  }
+
+  const now = Date.now();
+  const events = [];
+  for (let i = 1; i < samples.length; i++) {
+    const p = samples[i - 1];
+    const c = samples[i];
+    events.push({
+      ts: c.ts,
+      dG5: calcResetSafeDelta(p.g5, c.g5, p.g5r, c.g5r),
+      dGW: calcResetSafeDelta(p.gw, c.gw, p.gwr, c.gwr),
+      dC5: calcResetSafeDelta(p.c5, c.c5, p.c5r, c.c5r),
+      dCW: calcResetSafeDelta(p.cw, c.cw, p.cwr, c.cwr)
+    });
+  }
+
+  const buildSlots = (slotMinutes, count) => {
+    const slotMs = slotMinutes * 60 * 1000;
+    const endSlot = Math.floor(now / slotMs) * slotMs;
+    const startSlot = endSlot - (count - 1) * slotMs;
+    const arr = [];
+    for (let i = 0; i < count; i++) {
+      const ms = startSlot + i * slotMs;
+      arr.push({ label: hhmm(ms), ms, geminiUsed: 0, claudeUsed: 0, geminiRem5h: null, claudeRem5h: null });
+    }
+    for (const ev of events) {
+      if (ev.ts < startSlot || ev.ts >= endSlot + slotMs) continue;
+      const idx = Math.floor((ev.ts - startSlot) / slotMs);
+      if (idx >= 0 && idx < count) {
+        arr[idx].geminiUsed = Number((arr[idx].geminiUsed + ev.dG5).toFixed(2));
+        arr[idx].claudeUsed = Number((arr[idx].claudeUsed + ev.dC5).toFixed(2));
+      }
+    }
+    for (const s of samples) {
+      if (s.ts < startSlot || s.ts >= endSlot + slotMs) continue;
+      const idx = Math.floor((s.ts - startSlot) / slotMs);
+      if (idx >= 0 && idx < count) {
+        arr[idx].geminiRem5h = s.g5;
+        arr[idx].claudeRem5h = s.c5;
+      }
+    }
+    return arr;
+  };
+
+  const slots10m = buildSlots(10, 36);
+  const slots15m = buildSlots(15, 48);
+
+  const dayTotals = new Map();
+  for (const ev of events) {
+    const k = localDateKey(ev.ts);
+    const cur = dayTotals.get(k) || { g: 0, c: 0 };
+    cur.g += ev.dGW;
+    cur.c += ev.dCW;
+    dayTotals.set(k, cur);
+  }
+
+  const todayD = new Date(now);
+  todayD.setHours(0, 0, 0, 0);
+  const dow = (todayD.getDay() + 6) % 7; // 0 = Mo .. 6 = So
+  const mondayMs = todayD.getTime() - dow * 86400000;
+  const dayNames = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  const weekCompare = [];
+  let curWeekG = 0, prevWeekG = 0, curWeekC = 0, prevWeekC = 0;
+
+  for (let i = 0; i < 7; i++) {
+    const cKey = localDateKey(mondayMs + i * 86400000);
+    const pKey = localDateKey(mondayMs + (i - 7) * 86400000);
+    const cVal = dayTotals.get(cKey) || { g: 0, c: 0 };
+    const pVal = dayTotals.get(pKey) || { g: 0, c: 0 };
+    const cg = Number(cVal.g.toFixed(2));
+    const pg = Number(pVal.g.toFixed(2));
+    const cc = Number(cVal.c.toFixed(2));
+    const pc = Number(pVal.c.toFixed(2));
+    curWeekG += cg; prevWeekG += pg; curWeekC += cc; prevWeekC += pc;
+    weekCompare.push({ day: dayNames[i], currentGemini: cg, prevGemini: pg, currentClaude: cc, prevClaude: pc });
+  }
+
+  const month30d = [];
+  let sumMG = 0, sumMC = 0, peakG = 0, peakDateG = null, peakC = 0, peakDateC = null;
+  for (let i = 29; i >= 0; i--) {
+    const dayMs = todayD.getTime() - i * 86400000;
+    const k = localDateKey(dayMs);
+    const v = dayTotals.get(k) || { g: 0, c: 0 };
+    const gu = Number(v.g.toFixed(2));
+    const cu = Number(v.c.toFixed(2));
+    const dObj = new Date(dayMs);
+    const lbl = String(dObj.getDate()).padStart(2, '0') + '.' + String(dObj.getMonth() + 1).padStart(2, '0') + '.';
+    month30d.push({ date: k, label: lbl, geminiUsed: gu, claudeUsed: cu });
+    sumMG += gu; sumMC += cu;
+    if (gu >= peakG && gu > 0) { peakG = gu; peakDateG = lbl; }
+    if (cu >= peakC && cu > 0) { peakC = cu; peakDateC = lbl; }
+  }
+
+  const twoHoursAgo = now - 2 * 3600000;
+  const oneDayAgo = now - 86400000;
+  const ev2h = events.filter(e => e.ts >= twoHoursAgo);
+  const ev24h = events.filter(e => e.ts >= oneDayAgo);
+  const span2h = samples.filter(s => s.ts >= twoHoursAgo);
+  const hoursSpan2h = span2h.length >= 2 ? Math.max(0.17, (span2h[span2h.length - 1].ts - span2h[0].ts) / 3600000) : 1;
+  const g5hUsed2h = ev2h.reduce((s, e) => s + e.dG5, 0);
+  const c5hUsed2h = ev2h.reduce((s, e) => s + e.dC5, 0);
+  const g5Rate = Number((g5hUsed2h / hoursSpan2h).toFixed(2));
+  const c5Rate = Number((c5hUsed2h / hoursSpan2h).toFixed(2));
+  const latest = samples[samples.length - 1] || null;
+  const gWeek24h = Number(ev24h.reduce((s, e) => s + e.dGW, 0).toFixed(2));
+  const cWeek24h = Number(ev24h.reduce((s, e) => s + e.dCW, 0).toFixed(2));
+
+  const store = loadLearningsStore();
+  const recentTasks = [...(store.history || [])].slice(-8).reverse().map(t => ({
+    taskDescription: t.taskDescription || '',
+    taskCategory: t.taskCategory || '',
+    modelName: t.modelName || '',
+    raw5hUsedPercent: t.raw5hUsedPercent ?? null,
+    isolated5hUsedPercent: t.isolated5hUsedPercent ?? null,
+    rawWeeklyUsedPercent: t.rawWeeklyUsedPercent ?? null,
+    isolatedWeeklyUsedPercent: t.isolatedWeeklyUsedPercent ?? null,
+    finishedAt: t.finishedAt || null
+  }));
+
+  return {
+    success: true,
+    historyFile: HISTORY_FILE,
+    samplerIntervalMinutes: 10,
+    trackingSince: samples[0]?.t || null,
+    lastSampleAt: latest?.t || null,
+    sampleCount: samples.length,
+    burnRate: {
+      gemini5hPerHour: g5Rate,
+      claude5hPerHour: c5Rate,
+      geminiWeeklyPerDay: gWeek24h,
+      claudeWeeklyPerDay: cWeek24h,
+      gemini5hEtaHours: (g5Rate > 0.1 && latest?.g5 != null) ? Number((latest.g5 / g5Rate).toFixed(1)) : null,
+      claude5hEtaHours: (c5Rate > 0.1 && latest?.c5 != null) ? Number((latest.c5 / c5Rate).toFixed(1)) : null
+    },
+    slots10m,
+    slots15m,
+    weekCompare,
+    weekTotals: {
+      currentWeekGeminiTotal: Number(curWeekG.toFixed(2)),
+      prevWeekGeminiTotal: Number(prevWeekG.toFixed(2)),
+      currentWeekClaudeTotal: Number(curWeekC.toFixed(2)),
+      prevWeekClaudeTotal: Number(prevWeekC.toFixed(2))
+    },
+    month30d,
+    monthTotals: {
+      avgDailyGemini: Number((sumMG / 30).toFixed(2)),
+      peakDayGemini: peakG,
+      peakDateGemini: peakDateG,
+      avgDailyClaude: Number((sumMC / 30).toFixed(2)),
+      peakDayClaude: peakC,
+      peakDateClaude: peakDateC
+    },
+    recentTasks
+  };
+}
+
 // Dispatch MCP tool calls
 async function handleToolCall(name, args) {
   if (name === "get_antigravity_quota_summary") {
@@ -1106,6 +1582,9 @@ async function handleToolCall(name, args) {
   }
   if (name === "get_antigravity_user_status") {
     return await toolGetUserStatus();
+  }
+  if (name === "get_quota_history") {
+    return await toolGetQuotaHistory();
   }
   if (name === "start_quota_tracking") {
     return await toolStartQuotaTracking(args);
@@ -1373,7 +1852,10 @@ function startHttpMcpServer(port) {
     process.exit(1);
   });
 
-  server.listen(port, '127.0.0.1');
+  server.listen(port, '127.0.0.1', () => {
+    setTimeout(() => sampleHistoryQuietly(true), 5000).unref();
+    setInterval(() => sampleHistoryQuietly(true), 10 * 60 * 1000).unref();
+  });
 }
 
 function forwardToLocalSidecar(reqObj, port = 3842) {

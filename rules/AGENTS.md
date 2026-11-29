@@ -4,6 +4,7 @@
 - `get_antigravity_quota_summary`: `{}`
 - `get_antigravity_model_quotas`: `{}`
 - `get_antigravity_user_status`: `{}`
+- `get_quota_history`: `{}`
 - `get_quota_learnings`: `{}`
 - `start_quota_tracking`: `{ conversation_id: string, task_description: string, estimated_5h_percent: number, estimated_weekly_percent?: number, complexity?: "low"|"medium"|"high" }`
 - `finish_quota_tracking`: `{ conversation_id: string, notes?: string }`
