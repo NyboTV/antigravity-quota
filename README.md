@@ -83,7 +83,18 @@ When `finish_quota_tracking` runs, it returns a detailed breakdown:
 ## 🚀 Setup & Installation (Antigravity v2.34+)
 
 ### 1. Install Plugin & Enable the Managed Sidecar
-Copy or clone this repository into `~/.gemini/config/plugins/antigravity-quota` and enable both the plugin and its managed `quota_server` Sidecar in `~/.gemini/config/config.json` (which automatically passes live `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN` across restarts):
+Install the repository in `~/.gemini/config/plugins/antigravity-quota`. On **Windows**, clone it directly into that location as a real directory and run `npm install` there. The plugin scanner may skip a symbolic link or junction and report `not plugin found`.
+
+```powershell
+$pluginsDir = Join-Path $HOME '.gemini/config/plugins'
+$quotaDir = Join-Path $pluginsDir 'antigravity-quota'
+New-Item -ItemType Directory -Force -Path $pluginsDir | Out-Null
+git clone https://github.com/NyboTV/antigravity-quota.git "$quotaDir"
+Set-Location -LiteralPath $quotaDir
+npm install
+```
+
+Enable both `antigravity-quota` and its managed sidecar `antigravity-quota/quota_server` in the Plugins UI or in `~/.gemini/config/config.json`:
 
 ```json
 {
@@ -98,6 +109,8 @@ Copy or clone this repository into `~/.gemini/config/plugins/antigravity-quota` 
 
 ### 2. Register the Streamable HTTP MCP Server (`~/.gemini/config/mcp_config.json`)
 
+Antigravity Desktop passes `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` to the managed sidecar when it starts. If your existing MCP entry launches `node server.js` over stdio, replace that entry with the HTTP configuration below so the client connects to the sidecar.
+
 ```json
 {
   "mcpServers": {
@@ -108,7 +121,7 @@ Copy or clone this repository into `~/.gemini/config/plugins/antigravity-quota` 
 }
 ```
 
-*(Classic `stdio` mode via `node server.js` remains supported whenever `ANTIGRAVITY_LS_ADDRESS` is present in the environment.)*
+After enabling both components and saving the MCP configuration, restart Antigravity Desktop.
 
 ---
 
